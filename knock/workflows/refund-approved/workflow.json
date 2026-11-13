@@ -15,6 +15,20 @@
     {
       "type": "channel",
       "template": {
+        "title": "Refund approved",
+        "settings": {
+          "delivery_type": "content",
+          "payload_overrides@": "push_1/settings/payload_overrides.json"
+        },
+        "text_body@": "push_1/text_body.txt"
+      },
+      "ref": "push_1",
+      "channel_type": "push",
+      "channel_key": "fcm"
+    },
+    {
+      "type": "channel",
+      "template": {
         "subject": "Refund approved — {{ data.course_title }}",
         "settings": {
           "layout_key": "cadence",

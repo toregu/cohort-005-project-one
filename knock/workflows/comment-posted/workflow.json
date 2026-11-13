@@ -11,6 +11,20 @@
       "ref": "in_app_feed_1",
       "channel_type": "in_app_feed",
       "channel_key": "knock"
+    },
+    {
+      "type": "channel",
+      "template": {
+        "title": "{{ actor.name }} commented on {{ data.lesson_title }}",
+        "settings": {
+          "delivery_type": "content",
+          "payload_overrides@": "push_1/settings/payload_overrides.json"
+        },
+        "text_body@": "push_1/text_body.txt"
+      },
+      "ref": "push_1",
+      "channel_type": "push",
+      "channel_key": "fcm"
     }
   ],
   "trigger_frequency": "every_trigger",

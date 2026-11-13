@@ -4,6 +4,8 @@ import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
 import { FeedBell } from "~/components/feed-bell";
 import { feedConfigFor } from "~/lib/feed.server";
+import { PushListener } from "~/components/push-listener";
+import { pushClientConfig } from "~/lib/push.server";
 import { Toaster } from "sonner";
 import { getCurrentUserId, getDevCountry } from "~/lib/session";
 import { getCountryTierInfo, COUNTRIES } from "~/lib/ppp";
@@ -203,6 +205,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   return {
     // Re-signed on every navigation, so the 24h user token never runs out.
     feed: await feedConfigFor(currentUser ? currentUser.id : null),
+    push: pushClientConfig(),
     users: users.map((u) => ({ id: u.id, name: u.name, role: u.role })),
     currentUser: currentUser
       ? {
@@ -230,6 +233,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
     countries,
     isTeamAdmin: userIsTeamAdmin,
     feed,
+    push,
   } = loaderData;
 
   return (
@@ -251,6 +255,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         countries={countries}
       />
       <Toaster position="bottom-right" richColors closeButton />
+      <PushListener config={push} userId={currentUser ? currentUser.id : null} />
     </div>
   );
 }
