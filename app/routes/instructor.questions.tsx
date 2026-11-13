@@ -10,6 +10,7 @@ import { Card, CardContent } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Textarea } from "~/components/ui/textarea";
 import { UserAvatar } from "~/components/user-avatar";
+import { PushPromptCard } from "~/components/push-prompt-card";
 import { AlertTriangle, CheckCircle2, ExternalLink } from "lucide-react";
 import { cn, daysSince, formatRelativeTime } from "~/lib/utils";
 import { MIN_COMMENT_LENGTH, MAX_COMMENT_LENGTH } from "~/lib/comments";
@@ -233,6 +234,8 @@ type Question = Awaited<ReturnType<typeof loader>>["questions"][number];
 function QuestionCard({ question }: { question: Question }) {
   const fetcher = useFetcher<{ ok?: boolean; error?: string }>();
   const [body, setBody] = useState("");
+  // Each reply is a moment to ask for push; the key re-decides per reply.
+  const [replies, setReplies] = useState(0);
   const waitingDays = daysSince(question.createdAt);
   const stale = waitingDays >= STALE_AFTER_DAYS;
   const submitting = fetcher.state !== "idle";
@@ -244,6 +247,7 @@ function QuestionCard({ question }: { question: Question }) {
       toast.error(fetcher.data.error);
     } else if (fetcher.data.ok) {
       setBody("");
+      setReplies((n) => n + 1);
       toast.success("Reply posted.");
     }
   }, [fetcher.state, fetcher.data]);
@@ -340,6 +344,14 @@ function QuestionCard({ question }: { question: Question }) {
             </span>
           </div>
         </fetcher.Form>
+
+        {replies > 0 && (
+          <PushPromptCard
+            key={replies}
+            moment="comment-posted"
+            className="mt-4"
+          />
+        )}
       </CardContent>
     </Card>
   );

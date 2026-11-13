@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { useFetcher } from "react-router";
+import { PushPromptCard } from "~/components/push-prompt-card";
 import { toast } from "sonner";
 import { MessageSquare, Pencil, Reply, Trash2 } from "lucide-react";
 import { Button } from "~/components/ui/button";
@@ -28,6 +29,9 @@ export type RenderedComment = {
   };
   replies: RenderedComment[];
 };
+
+/** Called when a new Comment or Reply was posted: a moment to ask for push. */
+const CommentPostedContext = createContext<() => void>(() => {});
 
 function AuthorBadge({ label }: { label: string }) {
   return (
@@ -59,6 +63,7 @@ function CommentForm({
   const fetcher = useFetcher<{ ok?: boolean; error?: string }>();
   const [body, setBody] = useState(defaultValue ?? "");
   const submitting = fetcher.state !== "idle";
+  const posted = useContext(CommentPostedContext);
 
   useEffect(() => {
     if (fetcher.state !== "idle" || !fetcher.data) return;
@@ -69,7 +74,10 @@ function CommentForm({
     }
 
     if (fetcher.data.ok) {
-      if (intent === "create-comment") setBody("");
+      if (intent === "create-comment") {
+        setBody("");
+        posted();
+      }
       onDone?.();
     }
     // onDone is recreated each render by callers; depending on it would loop.
@@ -352,47 +360,62 @@ export function CommentThread({
   canPost: boolean;
   instructorName: string;
 }) {
+  // Each post is a new moment; the key remounts the card so it decides again.
+  const [posts, setPosts] = useState(0);
+
   return (
-    <Card className="mb-8">
-      <CardContent className="p-6">
-        <div className="mb-4 flex items-center gap-2">
-          <MessageSquare className="size-5 text-primary" />
-          <h2 className="text-xl font-semibold">Questions &amp; Discussion</h2>
-        </div>
-
-        {comments.length === 0 ? (
-          <div className="rounded-lg border border-dashed p-6 text-center">
-            <p className="font-medium">Stuck on this lesson?</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Ask here — {instructorName} answers questions in this course.
-              There&apos;s no such thing as a question that&apos;s too basic.
-            </p>
+    <CommentPostedContext.Provider value={() => setPosts((n) => n + 1)}>
+      <Card className="mb-8">
+        <CardContent className="p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <MessageSquare className="size-5 text-primary" />
+            <h2 className="text-xl font-semibold">
+              Questions &amp; Discussion
+            </h2>
           </div>
-        ) : (
-          <div className="divide-y">
-            {comments.map((comment) => (
-              <CommentItem
-                key={comment.id}
-                comment={comment}
-                currentUserId={currentUserId}
-                canModerate={canModerate}
-                canPost={canPost}
-                isReply={false}
-              />
-            ))}
-          </div>
-        )}
 
-        {canPost && (
-          <div className="mt-6 border-t pt-6">
-            <CommentForm
-              intent="create-comment"
-              placeholder="Ask a question or share what you found..."
-              submitLabel="Post comment"
+          {comments.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-6 text-center">
+              <p className="font-medium">Stuck on this lesson?</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Ask here — {instructorName} answers questions in this course.
+                There&apos;s no such thing as a question that&apos;s too basic.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y">
+              {comments.map((comment) => (
+                <CommentItem
+                  key={comment.id}
+                  comment={comment}
+                  currentUserId={currentUserId}
+                  canModerate={canModerate}
+                  canPost={canPost}
+                  isReply={false}
+                />
+              ))}
+            </div>
+          )}
+
+          {posts > 0 && (
+            <PushPromptCard
+              key={posts}
+              moment="comment-posted"
+              className="mt-6"
             />
-          </div>
-        )}
-      </CardContent>
-    </Card>
+          )}
+
+          {canPost && (
+            <div className="mt-6 border-t pt-6">
+              <CommentForm
+                intent="create-comment"
+                placeholder="Ask a question or share what you found..."
+                submitLabel="Post comment"
+              />
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </CommentPostedContext.Provider>
   );
 }

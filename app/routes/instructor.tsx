@@ -17,6 +17,7 @@ import {
   Users,
 } from "lucide-react";
 import { CourseImage } from "~/components/course-image";
+import { PushPromptCard } from "~/components/push-prompt-card";
 import { data, isRouteErrorResponse } from "react-router";
 import { CourseStatus, UserRole } from "~/db/schema";
 import { db } from "~/db";
@@ -199,6 +200,8 @@ export default function InstructorDashboard({
           </Button>
         </Link>
       </div>
+
+      <PushPromptCard moment="instructor-area" className="mb-8" />
 
       {courses.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center">

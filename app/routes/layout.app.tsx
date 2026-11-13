@@ -1,4 +1,6 @@
-import { Outlet } from "react-router";
+import { useEffect, useState } from "react";
+import { Outlet, useLocation, useSearchParams } from "react-router";
+import { PushPromptCard } from "~/components/push-prompt-card";
 import type { Route } from "./+types/layout.app";
 import { Sidebar } from "~/components/sidebar";
 import { DevUI } from "~/components/dev-ui";
@@ -223,6 +225,40 @@ export async function loader({ request }: Route.LoaderArgs) {
   };
 }
 
+/**
+ * Raising a Refund Request redirects with `?push-moment=refund-requested`.
+ * The parameter is dropped straight away, so a reload isn't a new moment; the
+ * card stays until it's answered or the person moves to another page.
+ */
+function RefundRequestedMoment() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { pathname } = useLocation();
+  const [shownOn, setShownOn] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get("push-moment") !== "refund-requested") return;
+    setShownOn(pathname);
+    setSearchParams(
+      (params) => {
+        params.delete("push-moment");
+        return params;
+      },
+      { replace: true, preventScrollReset: true }
+    );
+  }, [searchParams, setSearchParams, pathname]);
+
+  if (shownOn === null || shownOn !== pathname) return null;
+
+  return (
+    <PushPromptCard
+      moment="refund-requested"
+      // Lines up with the pages' own `p-6 lg:p-8` gutter.
+      className="mx-6 mt-6 max-w-xl lg:mx-8 lg:mt-8"
+      onClose={() => setShownOn(null)}
+    />
+  );
+}
+
 export default function AppLayout({ loaderData }: Route.ComponentProps) {
   const {
     users,
@@ -245,6 +281,7 @@ export default function AppLayout({ loaderData }: Route.ComponentProps) {
         bell={<FeedBell config={feed} />}
       />
       <main className="flex-1 overflow-y-auto">
+        <RefundRequestedMoment />
         <Outlet />
       </main>
       <DevUI
