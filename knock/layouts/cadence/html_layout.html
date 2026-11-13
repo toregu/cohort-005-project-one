@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="x-apple-disable-message-reformatting" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="supported-color-schemes" content="light dark" />
+    <title></title>
+    <!--
+      Cadence's one-column email: wordmark, a card holding the template's
+      content, and a muted footer. Templates write plain <p> lines, one
+      <a class="button">, and end with <p class="footnote"> saying why the
+      email was sent (mandatory emails) or where to turn it off (the rest).
+    -->
+    <style>
+      body { margin: 0; padding: 0; background: #f4f4f5; color: #18181b; font-family: Inter, -apple-system, "Segoe UI", Roboto, sans-serif; }
+      .page { width: 100%; background: #f4f4f5; }
+      .wordmark { padding: 0 4px 16px; font-weight: 700; font-size: 18px; letter-spacing: -0.01em; color: #18181b; }
+      .card { background: #ffffff; border: 1px solid #e4e4e7; border-radius: 10px; padding: 28px; color: #18181b; }
+      .card p { margin: 0 0 12px; font-size: 15px; line-height: 1.55; }
+      .card a.button { display: inline-block; margin-top: 12px; background: #18181b; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; padding: 10px 16px; border-radius: 8px; }
+      .card p.footnote { margin: 24px 0 0; padding-top: 16px; border-top: 1px solid #e4e4e7; font-size: 12px; line-height: 1.5; color: #71717a; }
+      .footer { padding: 16px 4px; font-size: 12px; line-height: 1.5; color: #71717a; }
+      @media (prefers-color-scheme: dark) {
+        body, .page { background: #1c1c1e !important; color: #f2f2f2 !important; }
+        .wordmark { color: #f2f2f2 !important; }
+        .card { background: #2a2a2c !important; border-color: #3a3a3c !important; color: #f2f2f2 !important; }
+        .card a.button { background: #f2f2f2 !important; color: #111111 !important; }
+        .card p.footnote { border-color: #3a3a3c !important; color: #a1a1a6 !important; }
+        .footer { color: #a1a1a6 !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0">
+      <tr>
+        <td align="center" style="padding: 32px 16px">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 520px">
+            <tr><td class="wordmark">Cadence</td></tr>
+            <tr><td class="card">{{ content }}</td></tr>
+            <tr><td class="footer">Cadence · hello@cadence.dev</td></tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

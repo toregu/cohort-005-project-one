@@ -4,7 +4,8 @@ import { join } from "node:path";
 // ─── Transactional email ───
 // Postmark delivers every email when POSTMARK_SERVER_TOKEN is set. Without a
 // token (local dev, tests) each message is written to .outbox/ as a JSON file
-// instead, so it can be read without sending anything.
+// instead, so it can be read without sending anything. In production a missing
+// token stops startup rather than quietly writing emails to disk.
 
 export type Email = {
   to: string;
@@ -59,14 +60,25 @@ export function outboxTransport(directory: string): MailTransport {
   };
 }
 
-function defaultTransport(): MailTransport {
-  const token = process.env.POSTMARK_SERVER_TOKEN;
-  return token ? postmarkTransport(token) : outboxTransport(".outbox");
+export function mailTransportFromEnv(
+  env: Record<string, string | undefined>
+): MailTransport {
+  const token = env.POSTMARK_SERVER_TOKEN;
+  if (token) return postmarkTransport(token);
+  if (env.NODE_ENV === "production") {
+    throw new Error(
+      "POSTMARK_SERVER_TOKEN is not set. Production sends email through Postmark, so set it before starting the server."
+    );
+  }
+  return outboxTransport(".outbox");
 }
+
+// Chosen once, when the server starts, so a missing token fails fast.
+const defaultTransport = mailTransportFromEnv(process.env);
 
 export async function sendEmail(
   email: Email,
-  transport: MailTransport = defaultTransport()
+  transport: MailTransport = defaultTransport
 ): Promise<void> {
   await transport.send(email);
 }

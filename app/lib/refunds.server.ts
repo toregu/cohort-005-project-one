@@ -568,7 +568,16 @@ export function listTeamLicences(db: Queryable, buyerId: number, now: Date) {
 
 // ─── Deciding a Refund Request ───
 
-export type DecisionResult = { ok: true; email: Email } | Failure;
+/** What the buyer needs to be told about a decided Refund Request. */
+export type Decision = {
+  buyerId: number;
+  courseTitle: string;
+  courseSlug: string;
+  amountPaid: number;
+  note: string | null;
+};
+
+export type DecisionResult = { ok: true; decision: Decision } | Failure;
 
 function findOpenRefundRequest(
   tx: Queryable,
@@ -677,10 +686,7 @@ export function approveRefundRequest(
       .where(eq(refunds.id, refundRequestId))
       .run();
 
-    return {
-      ok: true,
-      email: buildDecisionEmail(tx, purchase, RefundStatus.Approved, note),
-    };
+    return { ok: true, decision: describeDecision(tx, purchase, note) };
   });
 }
 
@@ -722,60 +728,27 @@ export function declineRefundRequest(
 
     return {
       ok: true,
-      email: buildDecisionEmail(
-        tx,
-        found.purchase,
-        RefundStatus.Declined,
-        trimmedNote
-      ),
+      decision: describeDecision(tx, found.purchase, trimmedNote),
     };
   });
 }
 
-/** The email the buyer gets once their Refund Request is decided. */
-function buildDecisionEmail(
+function describeDecision(
   db: Queryable,
   purchase: Purchase,
-  decision: RefundStatus.Approved | RefundStatus.Declined,
   note: string | null
-): Email {
-  const buyer = db
-    .select()
-    .from(users)
-    .where(eq(users.id, purchase.userId))
-    .get();
+): Decision {
   const course = db
-    .select()
+    .select({ title: courses.title, slug: courses.slug })
     .from(courses)
     .where(eq(courses.id, purchase.courseId))
     .get();
 
-  const courseTitle = course?.title ?? "your course";
-  const noteLines = note ? ["", note] : [];
-
-  const middle =
-    decision === RefundStatus.Approved
-      ? [
-          `We have approved your refund request for "${courseTitle}".`,
-          `${formatPrice(purchase.amountPaid)}, the full amount you paid, is on its way back to you.`,
-          ...noteLines,
-        ]
-      : [
-          `We have looked at your refund request for "${courseTitle}" and decided not to refund it.`,
-          ...noteLines,
-          "",
-          "You still have everything you bought. If something changes, you can raise a new refund request.",
-        ];
-
   return {
-    to: buyer?.email ?? "",
-    subject: `Refund ${decision} — ${courseTitle}`,
-    body: [
-      `Hi ${buyer?.name ?? "there"},`,
-      "",
-      ...middle,
-      "",
-      "— The Cadence team",
-    ].join("\n"),
+    buyerId: purchase.userId,
+    courseTitle: course?.title ?? "your course",
+    courseSlug: course?.slug ?? "",
+    amountPaid: purchase.amountPaid,
+    note,
   };
 }

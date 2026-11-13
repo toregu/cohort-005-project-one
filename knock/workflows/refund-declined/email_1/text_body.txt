@@ -1,0 +1,11 @@
+Hi {{ recipient.name }},
+
+We've looked at your refund request for {{ data.course_title }} and decided not to refund it.
+
+"{{ data.reason }}"
+
+You keep your access to the course. If something changes, you can raise a new refund request.
+
+Go to the course: {{ vars.app_url | default: 'http://localhost:5173' }}/courses/{{ data.course_slug }}
+
+You're getting this email because it's about a refund on your Cadence account, so it can't be turned off.

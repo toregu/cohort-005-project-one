@@ -1,0 +1,6 @@
+{{ content }}
+
+— The Cadence team
+
+--
+Cadence · hello@cadence.dev

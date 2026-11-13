@@ -1,0 +1,177 @@
+import { describe, expect, it, vi } from "vitest";
+import { createTestDb, seedBaseData } from "~/test/setup";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  knockTransport,
+  notificationTransportFromEnv,
+  notify,
+  outboxTransport,
+  type Delivery, type NotificationTransport } from "./notify.server";
+
+function recordingTransport() {
+  const sent: Delivery[] = [];
+  const transport: NotificationTransport = {
+    async send(delivery) {
+      sent.push(delivery);
+    },
+  };
+  return { sent, transport };
+}
+
+describe("notify", () => {
+  it("sends the recipient inline with the Notification's data", async () => {
+    const db = createTestDb();
+    const { user } = seedBaseData(db);
+    const { sent, transport } = recordingTransport();
+
+    await notify(
+      {
+        type: "refund-declined",
+        to: user.id,
+        data: {
+          course_title: "Test Course",
+          course_slug: "test-course",
+          reason: "You finished the course.",
+        },
+      },
+      { db, transport }
+    );
+
+    expect(sent).toEqual([
+      {
+        type: "refund-declined",
+        recipients: [
+          {
+            id: String(user.id),
+            name: "Test User",
+            email: "test@example.com",
+            avatar: null,
+          },
+        ],
+        data: {
+          course_title: "Test Course",
+          course_slug: "test-course",
+          reason: "You finished the course.",
+        },
+      },
+    ]);
+  });
+
+  it("logs a failed delivery instead of throwing", async () => {
+    const db = createTestDb();
+    const { user } = seedBaseData(db);
+    const failing: NotificationTransport = {
+      async send() {
+        throw new Error("Knock is down");
+      },
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(
+      notify(
+        {
+          type: "refund-approved",
+          to: user.id,
+          data: {
+            course_title: "Test Course",
+            course_slug: "test-course",
+            amount: "$79.00",
+            note: null,
+          },
+        },
+        { db, transport: failing }
+      )
+    ).resolves.toBeUndefined();
+
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining("refund-approved"),
+      expect.objectContaining({ message: "Knock is down" })
+    );
+    logged.mockRestore();
+  });
+});
+
+describe("outboxTransport", () => {
+  it("writes each Notification to its own JSON file instead of sending it", async () => {
+    const directory = join(mkdtempSync(join(tmpdir(), "outbox-")), "notifications");
+    const delivery: Delivery = {
+      type: "refund-declined",
+      recipients: [
+        { id: "7", name: "Sam Rivera", email: "sam@example.com", avatar: null },
+      ],
+      data: {
+        course_title: "Test Course",
+        course_slug: "test-course",
+        reason: "You finished the course.",
+      },
+    };
+
+    await outboxTransport(directory).send(delivery);
+    await outboxTransport(directory).send(delivery);
+
+    const files = readdirSync(directory);
+    expect(files).toHaveLength(2);
+    expect(JSON.parse(readFileSync(join(directory, files[0]), "utf8"))).toEqual(
+      delivery
+    );
+  });
+});
+
+describe("notificationTransportFromEnv", () => {
+  it("stops a production start when the Knock secret key is missing", () => {
+    expect(() => notificationTransportFromEnv({ NODE_ENV: "production" })).toThrow(
+      /KNOCK_SECRET_API_KEY/
+    );
+  });
+
+  it("falls back to the outbox outside production", () => {
+    expect(() => notificationTransportFromEnv({ NODE_ENV: "test" })).not.toThrow();
+  });
+});
+
+describe("knockTransport", () => {
+  it("triggers the Knock workflow for the Notification's type", async () => {
+    const triggered: { key: string; body: unknown }[] = [];
+    const knock = {
+      workflows: {
+        async trigger(key: string, body: unknown) {
+          triggered.push({ key, body });
+        },
+      },
+    };
+    const recipient = {
+      id: "7",
+      name: "Sam Rivera",
+      email: "sam@example.com",
+      avatar: null,
+    };
+
+    await knockTransport(knock).send({
+      type: "refund-approved",
+      recipients: [recipient],
+      data: {
+        course_title: "Test Course",
+        course_slug: "test-course",
+        amount: "$79.00",
+        note: null,
+      },
+    });
+
+    expect(triggered).toEqual([
+      {
+        key: "refund-approved",
+        body: {
+          recipients: [recipient],
+          data: {
+            course_title: "Test Course",
+            course_slug: "test-course",
+            amount: "$79.00",
+            note: null,
+          },
+        },
+      },
+    ]);
+  });
+});

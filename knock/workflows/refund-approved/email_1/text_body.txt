@@ -1,0 +1,11 @@
+Hi {{ recipient.name }},
+
+We've approved your refund request for {{ data.course_title }}.
+
+{{ data.amount }}, the full amount you paid, is on its way back to you. It can take 5–10 days to show up.
+{% if data.note %}
+"{{ data.note }}"
+{% endif %}
+Browse courses: {{ vars.app_url | default: 'http://localhost:5173' }}/courses
+
+You're getting this email because it's about a refund on your Cadence account, so it can't be turned off.

@@ -1,0 +1,6 @@
+<p>Hi {{ recipient.name | escape }},</p>
+<p>We've looked at your refund request for {{ data.course_title | escape }} and decided not to refund it.</p>
+<p>“{{ data.reason | escape }}”</p>
+<p>You keep your access to the course. If something changes, you can raise a new refund request.</p>
+<a class="button" href="{{ vars.app_url | default: 'http://localhost:5173' }}/courses/{{ data.course_slug }}">Go to the course</a>
+<p class="footnote">You're getting this email because it's about a refund on your Cadence account, so it can't be turned off.</p>

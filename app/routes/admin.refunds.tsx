@@ -21,7 +21,7 @@ import {
   type RefundRequestForReview,
 } from "~/lib/refunds.server";
 import { RULE_BREAK_LABELS } from "~/lib/refund-rules";
-import { sendEmail } from "~/lib/mailer.server";
+import { notify } from "~/lib/notify.server";
 
 const refundFilterSchema = z
   .nativeEnum(RefundStatus)
@@ -127,7 +127,31 @@ export async function action({ request }: Route.ActionArgs) {
     return data({ error: result.error }, { status: result.status });
   }
 
-  await sendEmail(result.email);
+  // The decision has committed. notify logs a failed delivery rather than
+  // throwing, so a Knock outage never undoes the decision.
+  const { decision } = result;
+  if (intent === "approve") {
+    await notify({
+      type: "refund-approved",
+      to: decision.buyerId,
+      data: {
+        course_title: decision.courseTitle,
+        course_slug: decision.courseSlug,
+        amount: formatPrice(decision.amountPaid),
+        note: decision.note,
+      },
+    });
+  } else {
+    await notify({
+      type: "refund-declined",
+      to: decision.buyerId,
+      data: {
+        course_title: decision.courseTitle,
+        course_slug: decision.courseSlug,
+        reason: decision.note ?? "",
+      },
+    });
+  }
 
   return {
     success: true,
