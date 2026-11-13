@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Knock } from "@knocklabs/node";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { db as appDb } from "~/db";
 import * as schema from "~/db/schema";
-import { users } from "~/db/schema";
+import { UserRole, users } from "~/db/schema";
 
 // ─── Notifications ───
 // The app sends every Notification through `notify({ type, to, data })` and
@@ -16,7 +16,9 @@ import { users } from "~/db/schema";
 // key stops startup.
 //
 // `notify` sends the recipients inline on every trigger, so Knock never needs
-// a separate user sync. It is called after the database transaction commits,
+// a separate user sync. `to: "platform-admins"` looks up every Platform Admin
+// when it fires. `actor` is the user whose action it reports (Knock shows
+// their name and avatar); the actor is never notified about their own action. It is called after the database transaction commits,
 // and a failed delivery is logged, never thrown: a Notification must not undo
 // the change it reports.
 //
@@ -25,9 +27,12 @@ import { users } from "~/db/schema";
 //   2. Map it to its workflow key in `KNOCK_WORKFLOWS`.
 //   3. Add the workflow under knock/workflows/<key>/ (copy refund-declined),
 //      then run `npm run knock:push` to push and commit it to Development.
-//   4. Call `notify` from the action, after the transaction.
+//   4. Call `notify` from the action, after the transaction. When the
+//      recipients or data need database lookups, put them in a function in
+//      app/lib/notifications.server.ts and test it there with a fake transport.
 
 type UserIds = number | number[];
+type Recipients = UserIds | "platform-admins";
 
 export type Notification =
   | {
@@ -44,7 +49,61 @@ export type Notification =
       type: "refund-declined";
       to: UserIds;
       data: { course_title: string; course_slug: string; reason: string };
+    }
+  | {
+      type: "refund-request-opened";
+      to: Recipients;
+      actor: number;
+      data: { course_title: string; amount: string; reason: string };
+    }
+  | {
+      type: "comment-replied";
+      to: UserIds;
+      actor: number;
+      data: CommentData;
+    }
+  | {
+      type: "comment-posted";
+      to: UserIds;
+      actor: number;
+      data: CommentData;
+    }
+  | {
+      type: "enrollment-created";
+      to: UserIds;
+      actor: number;
+      data: { course_title: string; course_id: number };
+    }
+  | {
+      type: "seat-claimed";
+      to: UserIds;
+      actor: number;
+      data: {
+        course_title: string;
+        seats_claimed: number;
+        seats_total: number;
+      };
+    }
+  | {
+      type: "purchase-receipt";
+      to: UserIds;
+      data: {
+        course_title: string;
+        course_slug: string;
+        amount: string;
+        purchased_on: string;
+        // Null for an Individual Purchase; the Seat count for a Team Licence.
+        seats: number | null;
+      };
     };
+
+type CommentData = {
+  course_title: string;
+  lesson_title: string;
+  excerpt: string;
+  // Path to the lesson, e.g. /courses/test-course/lessons/3
+  url: string;
+};
 
 export type NotificationType = Notification["type"];
 
@@ -58,6 +117,7 @@ export type Recipient = {
 export type Delivery = {
   type: NotificationType;
   recipients: Recipient[];
+  actor?: Recipient;
   data: Notification["data"];
 };
 
@@ -72,6 +132,12 @@ export interface NotificationTransport {
 const KNOCK_WORKFLOWS: Record<NotificationType, string> = {
   "refund-approved": "refund-approved",
   "refund-declined": "refund-declined",
+  "refund-request-opened": "refund-request-opened",
+  "comment-replied": "comment-replied",
+  "comment-posted": "comment-posted",
+  "enrollment-created": "enrollment-created",
+  "seat-claimed": "seat-claimed",
+  "purchase-receipt": "purchase-receipt",
 };
 
 /** The one Knock SDK call we make, so tests can pass a fake client. */
@@ -79,15 +145,23 @@ export type KnockClient = {
   workflows: {
     trigger(
       key: string,
-      body: { recipients: Recipient[]; data: Delivery["data"] }
+      body: {
+        recipients: Recipient[];
+        actor?: Recipient;
+        data: Delivery["data"];
+      }
     ): Promise<unknown>;
   };
 };
 
 export function knockTransport(knock: KnockClient): NotificationTransport {
   return {
-    async send({ type, recipients, data }) {
-      await knock.workflows.trigger(KNOCK_WORKFLOWS[type], { recipients, data });
+    async send({ type, recipients, actor, data }) {
+      await knock.workflows.trigger(KNOCK_WORKFLOWS[type], {
+        recipients,
+        ...(actor && { actor }),
+        data,
+      });
     },
   };
 }
@@ -125,6 +199,15 @@ const defaultTransport = notificationTransportFromEnv(process.env);
 
 // ─── notify ───
 
+function toRecipient(user: typeof users.$inferSelect): Recipient {
+  return {
+    id: String(user.id),
+    name: user.name,
+    email: user.email,
+    avatar: user.avatarUrl,
+  };
+}
+
 type Db = BetterSQLite3Database<typeof schema>;
 
 export async function notify(
@@ -135,21 +218,27 @@ export async function notify(
   }: { db?: Db; transport?: NotificationTransport } = {}
 ): Promise<void> {
   try {
-    const recipients = db
-      .select()
-      .from(users)
-      .where(inArray(users.id, [notification.to].flat()))
-      .all()
-      .map((user) => ({
-        id: String(user.id),
-        name: user.name,
-        email: user.email,
-        avatar: user.avatarUrl,
-      }));
+    const actorId = "actor" in notification ? notification.actor : undefined;
+    const { to } = notification;
+    const recipients = (
+      to === "platform-admins"
+        ? db.select().from(users).where(eq(users.role, UserRole.Admin)).all()
+        : db.select().from(users).where(inArray(users.id, [to].flat())).all()
+    )
+      .filter((user) => user.id !== actorId)
+      .map(toRecipient);
+
+    if (recipients.length === 0) return;
+
+    const actor =
+      actorId === undefined
+        ? undefined
+        : db.select().from(users).where(eq(users.id, actorId)).get();
 
     await transport.send({
       type: notification.type,
       recipients,
+      ...(actor && { actor: toRecipient(actor) }),
       data: notification.data,
     });
   } catch (error) {

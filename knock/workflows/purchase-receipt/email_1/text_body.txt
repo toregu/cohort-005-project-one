@@ -1,0 +1,13 @@
+Hi {{ recipient.name }},
+
+{% if data.seats %}Thanks for buying a Team Licence for {{ data.course_title }}.
+
+Seats: {{ data.seats }}
+{% else %}Thanks for buying {{ data.course_title }}.
+{% endif %}
+Amount paid: {{ data.amount }}
+Date: {{ data.purchased_on }}
+
+{% if data.seats %}Share your Seats: {{ vars.app_url | default: 'http://localhost:5173' }}/team{% else %}Start the course: {{ vars.app_url | default: 'http://localhost:5173' }}/courses/{{ data.course_slug }}{% endif %}
+
+You're getting this email because it's a receipt for a payment on your Cadence account, so it can't be turned off.

@@ -8,6 +8,7 @@ import { eq } from "drizzle-orm";
 import { parseFormData, parseParams } from "~/lib/validation";
 import { raiseRefundRequest } from "~/lib/refunds.server";
 import { sendEmail } from "~/lib/mailer.server";
+import { notifyRefundRequestOpened } from "~/lib/notifications.server";
 
 const refundParamsSchema = z.object({
   slug: z.string().min(1),
@@ -72,7 +73,10 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data(result.error, { status: result.status });
   }
 
+  // The buyer's "Refund requested" confirmation stays a plain email; the
+  // Platform Admins get a Notification.
   await sendEmail(result.email);
+  await notifyRefundRequestOpened(result.refundRequestId);
 
   return redirect(result.kind === "team_licence" ? "/team" : "/settings");
 }

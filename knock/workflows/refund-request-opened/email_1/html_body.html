@@ -1,0 +1,5 @@
+<p>Hi {{ recipient.name | escape }},</p>
+<p>{{ actor.name | escape }} asked for a refund on {{ data.course_title | escape }} ({{ data.amount | escape }}).</p>
+<p>Their reason: “{{ data.reason | escape }}”</p>
+<a class="button" href="{{ vars.app_url | default: 'http://localhost:5173' }}/admin/refunds">Review the request</a>
+<p class="footnote">You can turn these emails off in your <a href="{{ vars.app_url | default: 'http://localhost:5173' }}/settings">notification settings</a>.</p>

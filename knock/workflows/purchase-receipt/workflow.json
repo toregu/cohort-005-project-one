@@ -1,0 +1,28 @@
+{
+  "name": "Purchase receipt",
+  "description": "The buyer's receipt for a Purchase. Data: course_title, course_slug, amount, purchased_on, seats (null for an Individual Purchase).",
+  "steps": [
+    {
+      "type": "channel",
+      "template": {
+        "subject": "Your receipt — {{ data.course_title }}",
+        "settings": {
+          "layout_key": "cadence",
+          "attachment_key": "attachments"
+        },
+        "text_body@": "email_1/text_body.txt",
+        "html_body@": "email_1/html_body.html"
+      },
+      "ref": "email_1",
+      "channel_type": "email",
+      "channel_key": "knock-email"
+    }
+  ],
+  "trigger_frequency": "every_trigger",
+  "__readonly": {
+    "key": "purchase-receipt",
+    "active": true,
+    "valid": true
+  },
+  "$schema": "https://schemas.knock.app/cli/workflow.json"
+}

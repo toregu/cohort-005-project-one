@@ -7,6 +7,10 @@ import { getCurrentUserId } from "~/lib/session";
 import { resolveCountry } from "~/lib/country.server";
 import { parseParams, parseFormData } from "~/lib/validation";
 import { getSeatAvailability } from "~/lib/refunds.server";
+import {
+  notifyEnrollmentCreated,
+  notifySeatClaimed,
+} from "~/lib/notifications.server";
 import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Ticket, AlertCircle, CheckCircle2, Globe } from "lucide-react";
@@ -41,7 +45,11 @@ const SEAT_REFUNDED =
   "This seat is no longer available. Ask the person who shared it with you.";
 
 type RedeemResult =
-  | { ok: true; enrollment: typeof enrollments.$inferSelect }
+  | {
+      ok: true;
+      enrollment: typeof enrollments.$inferSelect;
+      couponId: number;
+    }
   | { ok: false; error: string };
 
 function redeemCoupon(
@@ -109,7 +117,7 @@ function redeemCoupon(
     .returning()
     .get();
 
-  return { ok: true, enrollment };
+  return { ok: true, enrollment, couponId: coupon.id };
 }
 
 const redeemParamsSchema = z.object({
@@ -203,6 +211,9 @@ export async function action({ params, request }: Route.ActionArgs) {
   if (!result.ok) {
     return data({ error: result.error }, { status: 400 });
   }
+
+  await notifySeatClaimed(result.couponId);
+  await notifyEnrollmentCreated(result.enrollment.id);
 
   const course = getCourseById(result.enrollment.courseId);
   if (!course) {

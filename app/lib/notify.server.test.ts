@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
+import { UserRole, users } from "~/db/schema";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +58,67 @@ describe("notify", () => {
         },
       },
     ]);
+  });
+
+  it("looks up every Platform Admin when sent to platform-admins", async () => {
+    const db = createTestDb();
+    const { user } = seedBaseData(db);
+    const admins = db
+      .insert(users)
+      .values([
+        { name: "Ada Admin", email: "ada@example.com", role: UserRole.Admin },
+        { name: "Bo Admin", email: "bo@example.com", role: UserRole.Admin },
+      ])
+      .returning()
+      .all();
+    const { sent, transport } = recordingTransport();
+
+    await notify(
+      {
+        type: "refund-request-opened",
+        to: "platform-admins",
+        actor: user.id,
+        data: {
+          course_title: "Test Course",
+          amount: "$79.00",
+          reason: "It moved too fast.",
+        },
+      },
+      { db, transport }
+    );
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].recipients.map((r) => r.email).sort()).toEqual([
+      "ada@example.com",
+      "bo@example.com",
+    ]);
+    expect(sent[0].recipients.map((r) => r.id).sort()).toEqual(
+      admins.map((a) => String(a.id)).sort()
+    );
+    expect(sent[0].actor).toEqual({
+      id: String(user.id),
+      name: "Test User",
+      email: "test@example.com",
+      avatar: null,
+    });
+  });
+
+  it("never notifies the actor about their own action", async () => {
+    const db = createTestDb();
+    const { instructor } = seedBaseData(db);
+    const { sent, transport } = recordingTransport();
+
+    await notify(
+      {
+        type: "enrollment-created",
+        to: instructor.id,
+        actor: instructor.id,
+        data: { course_title: "Test Course", course_id: 1 },
+      },
+      { db, transport }
+    );
+
+    expect(sent).toEqual([]);
   });
 
   it("logs a failed delivery instead of throwing", async () => {
@@ -132,6 +194,34 @@ describe("notificationTransportFromEnv", () => {
 });
 
 describe("knockTransport", () => {
+  it("passes the actor to Knock so the Feed shows who did it", async () => {
+    const bodies: unknown[] = [];
+    const knock = {
+      workflows: {
+        async trigger(_key: string, body: unknown) {
+          bodies.push(body);
+        },
+      },
+    };
+    const sam = { id: "7", name: "Sam Rivera", email: "sam@example.com", avatar: null };
+    const ivy = { id: "2", name: "Ivy Teach", email: "ivy@example.com", avatar: null };
+
+    await knockTransport(knock).send({
+      type: "enrollment-created",
+      recipients: [ivy],
+      actor: sam,
+      data: { course_title: "Test Course", course_id: 1 },
+    });
+
+    expect(bodies).toEqual([
+      {
+        recipients: [ivy],
+        actor: sam,
+        data: { course_title: "Test Course", course_id: 1 },
+      },
+    ]);
+  });
+
   it("triggers the Knock workflow for the Notification's type", async () => {
     const triggered: { key: string; body: unknown }[] = [];
     const knock = {
