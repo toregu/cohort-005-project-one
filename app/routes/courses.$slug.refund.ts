@@ -78,5 +78,7 @@ export async function action({ params, request }: Route.ActionArgs) {
   await sendEmail(result.email);
   await notifyRefundRequestOpened(result.refundRequestId);
 
-  return redirect(result.kind === "team_licence" ? "/team" : "/settings");
+  // The app layout reads `push-moment` and may ask for push (push-prompt.ts).
+  const page = result.kind === "team_licence" ? "/team" : "/settings";
+  return redirect(`${page}?push-moment=refund-requested`);
 }
