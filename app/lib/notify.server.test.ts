@@ -249,19 +249,39 @@ describe("knockTransport", () => {
       },
     });
 
+    const body = {
+      recipients: [recipient],
+      data: {
+        course_title: "Test Course",
+        course_slug: "test-course",
+        amount: "$79.00",
+        note: null,
+      },
+    };
+    // The locked Email goes through its own workflow, which overrides
+    // recipient preferences; Push and Feed respect them.
     expect(triggered).toEqual([
-      {
-        key: "refund-approved",
-        body: {
-          recipients: [recipient],
-          data: {
-            course_title: "Test Course",
-            course_slug: "test-course",
-            amount: "$79.00",
-            note: null,
-          },
+      { key: "refund-approved", body },
+      { key: "refund-approved-mandatory", body },
+    ]);
+  });
+
+  it("triggers only the type's own workflow when no Channel is locked", async () => {
+    const keys: string[] = [];
+    const knock = {
+      workflows: {
+        async trigger(key: string) {
+          keys.push(key);
         },
       },
-    ]);
+    };
+
+    await knockTransport(knock).send({
+      type: "comment-replied",
+      recipients: [{ id: "7", name: "Sam", email: "sam@example.com", avatar: null }],
+      data: { course_title: "C", lesson_title: "L", excerpt: "E", url: "/x" },
+    });
+
+    expect(keys).toEqual(["comment-replied"]);
   });
 });

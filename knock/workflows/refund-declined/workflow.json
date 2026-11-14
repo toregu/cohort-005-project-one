@@ -25,21 +25,6 @@
       "ref": "push_1",
       "channel_type": "push",
       "channel_key": "fcm"
-    },
-    {
-      "type": "channel",
-      "template": {
-        "subject": "Refund request declined — {{ data.course_title }}",
-        "settings": {
-          "layout_key": "cadence",
-          "attachment_key": "attachments"
-        },
-        "text_body@": "email_1/text_body.txt",
-        "html_body@": "email_1/html_body.html"
-      },
-      "ref": "email_1",
-      "channel_type": "email",
-      "channel_key": "knock-email"
     }
   ],
   "trigger_frequency": "every_trigger",

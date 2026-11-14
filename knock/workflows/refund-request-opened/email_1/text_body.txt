@@ -6,4 +6,4 @@ Their reason: "{{ data.reason }}"
 
 Review the request: {{ vars.app_url | default: 'http://localhost:5173' }}/admin/refunds
 
-You can turn these emails off in your notification settings: {{ vars.app_url | default: 'http://localhost:5173' }}/settings
+You can turn these emails off in your notification settings: {{ vars.app_url | default: 'http://localhost:5173' }}/settings#notifications

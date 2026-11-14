@@ -10,15 +10,68 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
-import { UserRole, RefundStatus, users } from "~/db/schema";
+import {
+  UserRole,
+  RefundStatus,
+  TeamMemberRole,
+  teamMembers,
+  users,
+} from "~/db/schema";
 import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
 import { db } from "~/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { formatPrice } from "~/lib/utils";
 import { listRefundRequestsForBuyer } from "~/lib/refunds.server";
 import { pushClientConfig } from "~/lib/push.server";
-import { PushSwitch } from "~/components/push-switch";
+import { notificationPreferences } from "~/lib/preferences.server";
+import {
+  canChange,
+  preferenceMatrix,
+  type PreferenceViewer,
+} from "~/lib/notification-preferences";
+import type { NotificationType } from "~/lib/notify.server";
+import {
+  NotificationPreferences,
+  PREFERENCE_INTENT,
+} from "~/components/notification-preferences";
+
+const preferenceSchema = z.object({
+  intent: z.literal(PREFERENCE_INTENT),
+  type: z.string().min(1),
+  channel: z.enum(["push", "feed", "email"]),
+  on: z.enum(["true", "false"]),
+});
+
+/** Who the person is, for choosing which Notification rows they see. */
+function preferenceViewer(user: typeof users.$inferSelect): PreferenceViewer {
+  const teamAdminRow = db
+    .select({ id: teamMembers.id })
+    .from(teamMembers)
+    .where(
+      and(
+        eq(teamMembers.userId, user.id),
+        eq(teamMembers.role, TeamMemberRole.Admin)
+      )
+    )
+    .get();
+  return { role: user.role, isTeamAdmin: teamAdminRow !== undefined };
+}
+
+/** The matrix, or null when Knock isn't set up or can't be reached. */
+async function loadPreferenceMatrix(user: typeof users.$inferSelect) {
+  const preferences = notificationPreferences();
+  if (!preferences) return null;
+  try {
+    return preferenceMatrix(
+      preferenceViewer(user),
+      await preferences.read(user.id)
+    );
+  } catch (error) {
+    console.error("Could not read Notification preferences", error);
+    return null;
+  }
+}
 
 const settingsSchema = z.object({
   name: z.string().trim().min(1, "Name cannot be empty."),
@@ -63,6 +116,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     },
     refundRequests,
     push: pushClientConfig(),
+    notificationGroups: await loadPreferenceMatrix(currentUser),
   };
 }
 
@@ -83,6 +137,9 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   const formData = await request.formData();
+  if (formData.get("intent") === PREFERENCE_INTENT) {
+    return changePreference(currentUser, formData);
+  }
   const parsed = parseFormData(formData, settingsSchema);
 
   if (!parsed.success) {
@@ -100,8 +157,44 @@ export async function action({ request }: Route.ActionArgs) {
   return { success: true };
 }
 
+async function changePreference(
+  user: typeof users.$inferSelect,
+  formData: FormData
+) {
+  const parsed = parseFormData(formData, preferenceSchema);
+  if (!parsed.success) {
+    return data({ preferenceError: "Invalid preference." }, { status: 400 });
+  }
+  const { channel, on } = parsed.data;
+  const type = parsed.data.type as NotificationType;
+  // Locked and unused cells have no checkbox; refuse them here too.
+  if (!canChange(preferenceViewer(user), type, channel)) {
+    return data(
+      { preferenceError: "That Channel can't be changed." },
+      { status: 400 }
+    );
+  }
+  const preferences = notificationPreferences();
+  if (!preferences) {
+    return data(
+      { preferenceError: "Notification preferences aren't available." },
+      { status: 503 }
+    );
+  }
+  try {
+    await preferences.set(user.id, type, channel, on === "true");
+  } catch (error) {
+    console.error("Could not save a Notification preference", error);
+    return data(
+      { preferenceError: "Couldn't save that change. Try again." },
+      { status: 502 }
+    );
+  }
+  return { preferenceSaved: true };
+}
+
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user, refundRequests, push } = loaderData;
+  const { user, refundRequests, push, notificationGroups } = loaderData;
   const openCount = refundRequests.filter(
     (refundRequest) => refundRequest.status === RefundStatus.Open
   ).length;
@@ -191,15 +284,6 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </CardContent>
       </Card>
 
-      <Card className="mt-8 max-w-md">
-        <CardHeader>
-          <h2 className="text-lg font-semibold">Notifications</h2>
-        </CardHeader>
-        <CardContent>
-          <PushSwitch config={push} userId={user.id} />
-        </CardContent>
-      </Card>
-
       {refundRequests.length > 0 && (
         <Card className="mt-8 max-w-md">
           <CardHeader>
@@ -247,6 +331,12 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
           </CardContent>
         </Card>
       )}
+
+      <NotificationPreferences
+        groups={notificationGroups}
+        push={push}
+        userId={user.id}
+      />
     </div>
   );
 }

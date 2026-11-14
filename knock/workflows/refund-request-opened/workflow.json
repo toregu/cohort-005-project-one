@@ -5,16 +5,6 @@
     {
       "type": "channel",
       "template": {
-        "action_url": "/admin/refunds",
-        "markdown_body@": "in_app_feed_1/markdown_body.md"
-      },
-      "ref": "in_app_feed_1",
-      "channel_type": "in_app_feed",
-      "channel_key": "knock"
-    },
-    {
-      "type": "channel",
-      "template": {
         "subject": "New refund request — {{ data.course_title }}",
         "settings": {
           "layout_key": "cadence",

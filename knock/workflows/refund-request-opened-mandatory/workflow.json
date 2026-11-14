@@ -1,0 +1,27 @@
+{
+  "name": "New Open Refund Request (mandatory Feed)",
+  "description": "The locked Feed item for refund-request-opened. Overrides recipient preferences. Triggered alongside refund-request-opened, same actor and data.",
+  "steps": [
+    {
+      "type": "channel",
+      "template": {
+        "action_url": "/admin/refunds",
+        "markdown_body@": "in_app_feed_1/markdown_body.md"
+      },
+      "ref": "in_app_feed_1",
+      "channel_type": "in_app_feed",
+      "channel_key": "knock"
+    }
+  ],
+  "settings": {
+    "override_preferences": true,
+    "is_commercial": false
+  },
+  "trigger_frequency": "every_trigger",
+  "__readonly": {
+    "key": "refund-request-opened-mandatory",
+    "active": true,
+    "valid": true
+  },
+  "$schema": "https://schemas.knock.app/cli/workflow.json"
+}

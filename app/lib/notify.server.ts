@@ -24,7 +24,8 @@ import { UserRole, users } from "~/db/schema";
 //
 // Adding a Notification type:
 //   1. Add its `{ type, to, data }` shape to the `Notification` union below.
-//   2. Map it to its workflow key in `KNOCK_WORKFLOWS`.
+//   2. Map it to its workflow key(s) in `KNOCK_WORKFLOWS`, and add its row
+//      to the preferences matrix in app/lib/notification-preferences.ts.
 //   3. Add the workflow under knock/workflows/<key>/ (copy refund-declined),
 //      then run `npm run knock:push` to push and commit it to Development.
 //   4. Call `notify` from the action, after the transaction. When the
@@ -127,17 +128,26 @@ export interface NotificationTransport {
 
 // ─── Knock ───
 
-// Each Notification type triggers one Knock workflow. Today every key equals
-// the type name; the table keeps that a choice rather than an accident.
-const KNOCK_WORKFLOWS: Record<NotificationType, string> = {
-  "refund-approved": "refund-approved",
-  "refund-declined": "refund-declined",
-  "refund-request-opened": "refund-request-opened",
-  "comment-replied": "comment-replied",
-  "comment-posted": "comment-posted",
-  "enrollment-created": "enrollment-created",
-  "seat-claimed": "seat-claimed",
-  "purchase-receipt": "purchase-receipt",
+// Each Notification type triggers its own workflow, named after the type, and
+// Knock checks the recipient's preferences on it. A Channel that can't be
+// turned off (the spec's "Locked" column) lives in a second
+// `<type>-mandatory` workflow with "Override recipient preferences" on,
+// because Knock overrides preferences per workflow, never per step.
+// purchase-receipt has only its locked Email, so its own workflow overrides
+// preferences instead. /settings shows the same locks
+// (app/lib/notification-preferences.ts).
+const KNOCK_WORKFLOWS: Record<NotificationType, string[]> = {
+  "refund-approved": ["refund-approved", "refund-approved-mandatory"],
+  "refund-declined": ["refund-declined", "refund-declined-mandatory"],
+  "refund-request-opened": [
+    "refund-request-opened",
+    "refund-request-opened-mandatory",
+  ],
+  "comment-replied": ["comment-replied"],
+  "comment-posted": ["comment-posted"],
+  "enrollment-created": ["enrollment-created"],
+  "seat-claimed": ["seat-claimed"],
+  "purchase-receipt": ["purchase-receipt"],
 };
 
 /** The one Knock SDK call we make, so tests can pass a fake client. */
@@ -157,11 +167,10 @@ export type KnockClient = {
 export function knockTransport(knock: KnockClient): NotificationTransport {
   return {
     async send({ type, recipients, actor, data }) {
-      await knock.workflows.trigger(KNOCK_WORKFLOWS[type], {
-        recipients,
-        ...(actor && { actor }),
-        data,
-      });
+      const body = { recipients, ...(actor && { actor }), data };
+      for (const key of KNOCK_WORKFLOWS[type]) {
+        await knock.workflows.trigger(key, body);
+      }
     },
   };
 }
