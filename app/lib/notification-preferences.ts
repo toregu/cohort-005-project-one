@@ -1,4 +1,4 @@
-import type { NotificationType } from "~/lib/notify.server";
+import type { NotificationType } from "~/lib/notification-types";
 
 // ─── Notification preferences ───
 // The matrix on /settings: a row per Notification that *can* reach the person,
@@ -6,16 +6,23 @@ import type { NotificationType } from "~/lib/notify.server";
 // not on what they've done, so a Student with no Purchases still sees theirs.
 //
 // Some cells are locked: Knock always delivers that Channel (see the
-// `-mandatory` workflows in app/lib/notify.server.ts), so the cell shows why
+// `-mandatory` workflows in app/lib/knock.server.ts), so the cell shows why
 // instead of a checkbox, and `preferenceChange` refuses to change it.
 
-export type Channel = "push" | "feed" | "email";
+/** Every Channel, in the matrix's column order. */
+export const CHANNEL_KEYS = ["push", "feed", "email"] as const;
+export type Channel = (typeof CHANNEL_KEYS)[number];
 
-export const CHANNELS: { key: Channel; label: string }[] = [
-  { key: "push", label: "Push" },
-  { key: "feed", label: "Feed" },
-  { key: "email", label: "Email" },
-];
+const CHANNEL_LABELS: Record<Channel, string> = {
+  push: "Push",
+  feed: "Feed",
+  email: "Email",
+};
+
+export const CHANNELS = CHANNEL_KEYS.map((key) => ({
+  key,
+  label: CHANNEL_LABELS[key],
+}));
 
 export type PreferenceViewer = {
   role: "student" | "instructor" | "admin";
@@ -35,6 +42,9 @@ type CatalogEntry = {
   locked: Partial<Record<Channel, string>>;
 };
 
+// One entry per Notification type, in the order the matrix shows them. Its
+// locked Channels also decide which Knock workflows the type triggers
+// (`workflowsFor` in app/lib/knock.server.ts).
 const CATALOG: CatalogEntry[] = [
   {
     type: "refund-approved",
@@ -113,6 +123,19 @@ const CATALOG: CatalogEntry[] = [
     },
   },
 ];
+
+/** The Channels a Notification type uses, and which of them are locked. */
+export function channelsOf(type: NotificationType): {
+  channels: Channel[];
+  locked: Channel[];
+} {
+  const entry = CATALOG.find((candidate) => candidate.type === type);
+  if (!entry) return { channels: [], locked: [] };
+  return {
+    channels: entry.channels,
+    locked: entry.channels.filter((channel) => entry.locked[channel]),
+  };
+}
 
 function audiencesOf(viewer: PreferenceViewer): Set<Audience> {
   if (viewer.role === "admin") return new Set(["platformAdmin"]);

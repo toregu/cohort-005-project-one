@@ -76,6 +76,28 @@ export async function listenForPush(
   return onMessage(getMessaging(firebaseApp(config)), onForeground);
 }
 
+/**
+ * Forgets every other user's token record. Logout and switching users remove
+ * the previous user's token in Knock (`releaseBrowserPush`), so a record left
+ * here would show their switch "on" when it isn't. `userId` is null once
+ * logged out.
+ */
+export function forgetOtherPushUsers(userId: number | null): void {
+  const stored = registeredTokens();
+  const kept = userId === null ? undefined : stored[String(userId)];
+  const others = Object.keys(stored).filter((id) => id !== String(userId));
+  if (others.length === 0) return;
+  try {
+    localStorage.setItem(
+      REGISTERED_KEY,
+      JSON.stringify(kept ? { [String(userId)]: kept } : {})
+    );
+  } catch {
+    // Storage blocked: nothing was stored to forget.
+  }
+  window.dispatchEvent(new Event(CHANGED_EVENT));
+}
+
 /** Calls `callback` whenever push is turned on or off in this tab. */
 export function onPushChanged(callback: () => void): () => void {
   window.addEventListener(CHANGED_EVENT, callback);

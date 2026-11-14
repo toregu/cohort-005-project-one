@@ -8,7 +8,7 @@ import { pushClientConfig } from "~/lib/push.server";
 // the environment. Firebase's compat bundles are inlined at build time, so no
 // CDN is involved.
 export function loader() {
-  const config = pushClientConfig();
+  const config = pushClientConfig;
   if (!config) {
     return new Response("// Push is not configured.", {
       status: 404,

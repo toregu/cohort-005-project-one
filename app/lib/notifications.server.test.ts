@@ -2,13 +2,18 @@ import { describe, expect, it } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import { eq } from "drizzle-orm";
 import * as schema from "~/db/schema";
-import { raiseRefundRequest } from "./refunds.server";
+import {
+  approveRefundRequest,
+  declineRefundRequest,
+  raiseRefundRequest,
+} from "./refunds.server";
 import type { Delivery, NotificationTransport } from "./notify.server";
 import {
   notifyCommentCreated,
   notifyEnrollmentCreated,
   notifyPurchaseReceipt,
   notifySeatClaimed,
+  notifyRefundDecided,
   notifyRefundRequestOpened,
 } from "./notifications.server";
 
@@ -322,5 +327,89 @@ describe("notifyPurchaseReceipt", () => {
     await notifyPurchaseReceipt(purchase.id, { db, transport });
 
     expect(sent[0].data).toMatchObject({ amount: "$237.00", seats: 3 });
+  });
+});
+
+describe("notifyRefundDecided", () => {
+  function raiseOne(db: ReturnType<typeof createTestDb>) {
+    const { user, course } = seedBaseData(db);
+    const admin = addAdmin(db, "Ada Admin", "ada@example.com");
+    const purchase = db
+      .insert(schema.purchases)
+      .values({ userId: user.id, courseId: course.id, amountPaid: 7900 })
+      .returning()
+      .get();
+    db.insert(schema.enrollments)
+      .values({ userId: user.id, courseId: course.id })
+      .run();
+    const raised = raiseRefundRequest(
+      db,
+      purchase.id,
+      user.id,
+      "Not for me.",
+      new Date()
+    );
+    if (!raised.ok) throw new Error(raised.error);
+    return { admin, refundRequestId: raised.refundRequestId };
+  }
+
+  it("tells the buyer their refund was approved, with the amount and note", async () => {
+    const db = createTestDb();
+    const { admin, refundRequestId } = raiseOne(db);
+    const approved = approveRefundRequest(
+      db,
+      refundRequestId,
+      admin.id,
+      "Sorry it didn't fit.",
+      new Date()
+    );
+    if (!approved.ok) throw new Error(approved.error);
+    const { sent, transport } = recordingTransport();
+
+    await notifyRefundDecided(refundRequestId, { db, transport });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].type).toBe("refund-approved");
+    expect(emails(sent[0])).toEqual(["test@example.com"]);
+    expect(sent[0].data).toEqual({
+      course_title: "Test Course",
+      course_slug: "test-course",
+      amount: "$79.00",
+      note: "Sorry it didn't fit.",
+    });
+  });
+
+  it("tells the buyer why their refund was declined", async () => {
+    const db = createTestDb();
+    const { admin, refundRequestId } = raiseOne(db);
+    const declined = declineRefundRequest(
+      db,
+      refundRequestId,
+      admin.id,
+      "You finished the course.",
+      new Date()
+    );
+    if (!declined.ok) throw new Error(declined.error);
+    const { sent, transport } = recordingTransport();
+
+    await notifyRefundDecided(refundRequestId, { db, transport });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].type).toBe("refund-declined");
+    expect(sent[0].data).toEqual({
+      course_title: "Test Course",
+      course_slug: "test-course",
+      reason: "You finished the course.",
+    });
+  });
+
+  it("sends nothing for a Refund Request that is still Open", async () => {
+    const db = createTestDb();
+    const { refundRequestId } = raiseOne(db);
+    const { sent, transport } = recordingTransport();
+
+    await notifyRefundDecided(refundRequestId, { db, transport });
+
+    expect(sent).toEqual([]);
   });
 });

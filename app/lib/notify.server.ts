@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Knock } from "@knocklabs/node";
 import { eq, inArray } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { db as appDb } from "~/db";
 import * as schema from "~/db/schema";
 import { UserRole, users } from "~/db/schema";
+import { knockNotificationTransport } from "~/lib/knock.server";
+import type { NotificationType } from "~/lib/notification-types";
 
 // ─── Notifications ───
 // The app sends every Notification through `notify({ type, to, data })` and
@@ -23,14 +24,20 @@ import { UserRole, users } from "~/db/schema";
 // the change it reports.
 //
 // Adding a Notification type:
-//   1. Add its `{ type, to, data }` shape to the `Notification` union below.
-//   2. Map it to its workflow key(s) in `KNOCK_WORKFLOWS`, and add its row
-//      to the preferences matrix in app/lib/notification-preferences.ts.
-//   3. Add the workflow under knock/workflows/<key>/ (copy refund-declined),
-//      then run `npm run knock:push` to push and commit it to Development.
+//   1. Add it to `NOTIFICATION_TYPES` (app/lib/notification-types.ts) and
+//      its `{ type, to, data }` shape to the `Notification` union below (the
+//      compiler checks they match).
+//   2. Add its row to the catalog in app/lib/notification-preferences.ts. Its
+//      locked Channels decide its Knock workflows: a type with both locked
+//      and optional Channels also triggers `<type>-mandatory`.
+//   3. Add the workflow(s) under knock/workflows/<key>/ (copy
+//      refund-declined), then run `npm run knock:push` to push and commit
+//      them to Development.
 //   4. Call `notify` from the action, after the transaction. When the
 //      recipients or data need database lookups, put them in a function in
 //      app/lib/notifications.server.ts and test it there with a fake transport.
+
+export type { NotificationType };
 
 type UserIds = number | number[];
 type Recipients = UserIds | "platform-admins";
@@ -39,17 +46,12 @@ export type Notification =
   | {
       type: "refund-approved";
       to: UserIds;
-      data: {
-        course_title: string;
-        course_slug: string;
-        amount: string;
-        note: string | null;
-      };
+      data: CourseData & { amount: string; note: string | null };
     }
   | {
       type: "refund-declined";
       to: UserIds;
-      data: { course_title: string; course_slug: string; reason: string };
+      data: CourseData & { reason: string };
     }
   | {
       type: "refund-request-opened";
@@ -88,15 +90,16 @@ export type Notification =
   | {
       type: "purchase-receipt";
       to: UserIds;
-      data: {
-        course_title: string;
-        course_slug: string;
+      data: CourseData & {
         amount: string;
         purchased_on: string;
         // Null for an Individual Purchase; the Seat count for a Team Licence.
         seats: number | null;
       };
     };
+
+/** The course a refund or receipt is about; emails link to its page. */
+export type CourseData = { course_title: string; course_slug: string };
 
 type CommentData = {
   course_title: string;
@@ -106,7 +109,13 @@ type CommentData = {
   url: string;
 };
 
-export type NotificationType = Notification["type"];
+// Fails to compile when a type in NOTIFICATION_TYPES has no shape in the
+// union, or a shape's type is missing from NOTIFICATION_TYPES.
+type Unmatched =
+  | Exclude<NotificationType, Notification["type"]>
+  | Exclude<Notification["type"], NotificationType>;
+const everyTypeHasAShape: [Unmatched] extends [never] ? true : never =
+  true;
 
 export type Recipient = {
   id: string;
@@ -126,55 +135,6 @@ export interface NotificationTransport {
   send(delivery: Delivery): Promise<void>;
 }
 
-// ─── Knock ───
-
-// Each Notification type triggers its own workflow, named after the type, and
-// Knock checks the recipient's preferences on it. A Channel that can't be
-// turned off (the spec's "Locked" column) lives in a second
-// `<type>-mandatory` workflow with "Override recipient preferences" on,
-// because Knock overrides preferences per workflow, never per step.
-// purchase-receipt has only its locked Email, so its own workflow overrides
-// preferences instead. /settings shows the same locks
-// (app/lib/notification-preferences.ts).
-const KNOCK_WORKFLOWS: Record<NotificationType, string[]> = {
-  "refund-approved": ["refund-approved", "refund-approved-mandatory"],
-  "refund-declined": ["refund-declined", "refund-declined-mandatory"],
-  "refund-request-opened": [
-    "refund-request-opened",
-    "refund-request-opened-mandatory",
-  ],
-  "comment-replied": ["comment-replied"],
-  "comment-posted": ["comment-posted"],
-  "enrollment-created": ["enrollment-created"],
-  "seat-claimed": ["seat-claimed"],
-  "purchase-receipt": ["purchase-receipt"],
-};
-
-/** The one Knock SDK call we make, so tests can pass a fake client. */
-export type KnockClient = {
-  workflows: {
-    trigger(
-      key: string,
-      body: {
-        recipients: Recipient[];
-        actor?: Recipient;
-        data: Delivery["data"];
-      }
-    ): Promise<unknown>;
-  };
-};
-
-export function knockTransport(knock: KnockClient): NotificationTransport {
-  return {
-    async send({ type, recipients, actor, data }) {
-      const body = { recipients, ...(actor && { actor }), data };
-      for (const key of KNOCK_WORKFLOWS[type]) {
-        await knock.workflows.trigger(key, body);
-      }
-    },
-  };
-}
-
 // ─── Outbox ───
 
 export function outboxTransport(directory: string): NotificationTransport {
@@ -190,21 +150,10 @@ export function outboxTransport(directory: string): NotificationTransport {
   };
 }
 
-export function notificationTransportFromEnv(
-  env: Record<string, string | undefined>
-): NotificationTransport {
-  const secretKey = env.KNOCK_SECRET_API_KEY;
-  if (secretKey) return knockTransport(new Knock({ apiKey: secretKey }));
-  if (env.NODE_ENV === "production") {
-    throw new Error(
-      "KNOCK_SECRET_API_KEY is not set. Production sends Notifications through Knock, so set it before starting the server."
-    );
-  }
-  return outboxTransport(".outbox/notifications");
-}
-
-// Chosen once, when the server starts, so a missing key fails fast.
-const defaultTransport = notificationTransportFromEnv(process.env);
+// Knock when it is set up, otherwise the outbox. knock.server.ts stops a
+// production start without the Knock key.
+const defaultTransport =
+  knockNotificationTransport ?? outboxTransport(".outbox/notifications");
 
 // ─── notify ───
 

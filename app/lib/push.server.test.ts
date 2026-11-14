@@ -1,36 +1,11 @@
 import { describe, expect, it } from "vitest";
-import {
-  pushConfigFromEnv,
-  pushTokens,
-  type ChannelDataClient,
-} from "./push.server";
+import { pushTokens, type ChannelDataClient } from "./knock.server";
+import { pushConfigFromEnv, releaseBrowserPush } from "./push.server";
+import { getPushToken, setCurrentUserId, setPushToken } from "./session";
 
 const CHANNEL = "fcm-channel-id";
 
-/** Knock's channel data for one channel: `set` replaces the whole list. */
-function fakeKnock(initial: Record<string, string[]> = {}) {
-  const stored = new Map(Object.entries(initial));
-  const knock: ChannelDataClient = {
-    users: {
-      async getChannelData(userId, channelId) {
-        expect(channelId).toBe(CHANNEL);
-        const tokens = stored.get(userId);
-        if (!tokens) throw Object.assign(new Error("Not found"), { status: 404 });
-        return { data: { tokens } };
-      },
-      async setChannelData(userId, channelId, { data }) {
-        expect(channelId).toBe(CHANNEL);
-        stored.set(userId, data.tokens);
-        return { data };
-      },
-    },
-  };
-  return { knock, tokensOf: (userId: string) => stored.get(userId) };
-}
-
 const env = {
-  KNOCK_SECRET_API_KEY: "sk_test",
-  KNOCK_FCM_CHANNEL_ID: CHANNEL,
   FIREBASE_API_KEY: "firebase-api-key",
   FIREBASE_PROJECT_ID: "cadence-dev",
   FIREBASE_MESSAGING_SENDER_ID: "1234",
@@ -40,7 +15,7 @@ const env = {
 
 describe("pushConfigFromEnv", () => {
   it("gives the browser the public Firebase config and VAPID key", () => {
-    expect(pushConfigFromEnv(env).client).toEqual({
+    expect(pushConfigFromEnv(env)).toEqual({
       firebase: {
         apiKey: "firebase-api-key",
         projectId: "cadence-dev",
@@ -54,69 +29,91 @@ describe("pushConfigFromEnv", () => {
   it("turns push off outside production when a key is missing", () => {
     const { FIREBASE_VAPID_KEY: _, ...rest } = env;
 
-    const config = pushConfigFromEnv({ ...rest, NODE_ENV: "development" });
-
-    expect(config.client).toBeNull();
-    expect(config.tokens).toBeNull();
+    expect(pushConfigFromEnv({ ...rest, NODE_ENV: "development" })).toBeNull();
   });
 
   it("stops a production start that is missing a push key", () => {
-    const { KNOCK_FCM_CHANNEL_ID: _, ...rest } = env;
+    const { FIREBASE_VAPID_KEY: _, ...rest } = env;
 
     expect(() => pushConfigFromEnv({ ...rest, NODE_ENV: "production" })).toThrow(
-      /KNOCK_FCM_CHANNEL_ID/
+      /FIREBASE_VAPID_KEY/
     );
   });
 });
 
-describe("pushTokens", () => {
-  it("adds a device's token without dropping the user's other devices", async () => {
-    const { knock, tokensOf } = fakeKnock({ "7": ["laptop"] });
+/** Knock's FCM channel data, keyed by Knock user id. */
+function fakeKnock(initial: Record<string, string[]>) {
+  const stored = new Map(Object.entries(initial));
+  const knock: ChannelDataClient = {
+    users: {
+      async getChannelData(userId) {
+        return { data: { tokens: stored.get(userId) ?? [] } };
+      },
+      async setChannelData(userId, _channelId, { data }) {
+        stored.set(userId, data.tokens);
+        return { data };
+      },
+    },
+  };
+  return { tokens: pushTokens(knock, CHANNEL), tokensOf: (id: string) => stored.get(id) };
+}
 
-    await pushTokens(knock, CHANNEL).register(7, "phone");
-
-    expect(tokensOf("7")).toEqual(["laptop", "phone"]);
+/** A request from a browser whose session carries `cookie`. */
+function requestWith(cookie?: string) {
+  return new Request("http://localhost/", {
+    headers: cookie ? { Cookie: cookie.split(";")[0] } : {},
   });
+}
 
-  it("registers the first device of a user Knock has no push data for", async () => {
-    const { knock, tokensOf } = fakeKnock();
+/** A browser logged in as `userId`, with `token` registered for push. */
+async function browserWithPush(userId: number, token: string) {
+  const loggedIn = await setCurrentUserId(requestWith(), userId);
+  return requestWith(await setPushToken(requestWith(loggedIn), token));
+}
 
-    await pushTokens(knock, CHANNEL).register(7, "laptop");
+describe("releaseBrowserPush", () => {
+  it("removes this browser's token from the user who registered it", async () => {
+    const { tokens, tokensOf } = fakeKnock({ "7": ["laptop", "phone"] });
 
-    expect(tokensOf("7")).toEqual(["laptop"]);
-  });
-
-  it("keeps one copy when a device registers the same token again", async () => {
-    const { knock, tokensOf } = fakeKnock({ "7": ["laptop", "phone"] });
-
-    await pushTokens(knock, CHANNEL).register(7, "laptop");
-
-    expect(tokensOf("7")).toEqual(["laptop", "phone"]);
-  });
-
-  it("turning push off on one device leaves the user's other devices", async () => {
-    const { knock, tokensOf } = fakeKnock({ "7": ["laptop", "phone"] });
-
-    await pushTokens(knock, CHANNEL).unregister(7, "laptop");
+    await releaseBrowserPush(await browserWithPush(7, "laptop"), tokens);
 
     expect(tokensOf("7")).toEqual(["phone"]);
   });
 
-  it("turning push off is a no-op for a user Knock has no push data for", async () => {
-    const { knock, tokensOf } = fakeKnock();
+  it("leaves Knock alone when this browser never turned push on", async () => {
+    const { tokens, tokensOf } = fakeKnock({ "7": ["phone"] });
+    const loggedIn = requestWith(await setCurrentUserId(requestWith(), 7));
 
-    await pushTokens(knock, CHANNEL).unregister(7, "laptop");
+    await releaseBrowserPush(loggedIn, tokens);
 
-    expect(tokensOf("7")).toBeUndefined();
+    expect(tokensOf("7")).toEqual(["phone"]);
   });
 
-  it("drops the device's old token when the browser hands it a new one", async () => {
-    const { knock, tokensOf } = fakeKnock({ "7": ["laptop-old", "phone"] });
+  it("still lets the user leave when Knock is unreachable", async () => {
+    const failing: ChannelDataClient = {
+      users: {
+        async getChannelData() {
+          throw new Error("Knock is down");
+        },
+        async setChannelData() {
+          throw new Error("Knock is down");
+        },
+      },
+    };
 
-    await pushTokens(knock, CHANNEL).register(7, "laptop-new", {
-      replaces: "laptop-old",
-    });
+    await expect(
+      releaseBrowserPush(
+        await browserWithPush(7, "laptop"),
+        pushTokens(failing, CHANNEL)
+      )
+    ).resolves.toBeUndefined();
+  });
 
-    expect(tokensOf("7")).toEqual(["phone", "laptop-new"]);
+  it("forgets the token when the browser switches to another user", async () => {
+    const browser = await browserWithPush(7, "laptop");
+
+    const switched = requestWith(await setCurrentUserId(browser, 8));
+
+    expect(await getPushToken(switched)).toBeNull();
   });
 });

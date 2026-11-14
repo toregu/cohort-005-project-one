@@ -73,10 +73,16 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data(result.error, { status: result.status });
   }
 
-  // The buyer's "Refund requested" confirmation stays a plain email; the
-  // Platform Admins get a Notification.
-  await sendEmail(result.email);
+  // The Refund Request is saved. The Platform Admins' Notification goes first,
+  // so a failing confirmation email can't stop it. The buyer's "Refund
+  // requested" confirmation stays a plain email; the request stands even if
+  // it fails, so the failure is logged, not thrown.
   await notifyRefundRequestOpened(result.refundRequestId);
+  try {
+    await sendEmail(result.email);
+  } catch (error) {
+    console.error("Could not send the Refund requested email", error);
+  }
 
   // The app layout reads `push-moment` and may ask for push (push-prompt.ts).
   const page = result.kind === "team_licence" ? "/team" : "/settings";

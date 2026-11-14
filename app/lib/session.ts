@@ -23,6 +23,25 @@ export async function getCurrentUserId(request: Request): Promise<number | null>
 export async function setCurrentUserId(request: Request, userId: number) {
   const session = await getSession(request);
   session.set("userId", userId);
+  // This browser's push token belonged to the previous user.
+  session.unset("pushToken");
+  return sessionStorage.commitSession(session);
+}
+
+/** The FCM token this browser registered for the logged-in user, if any. */
+export async function getPushToken(request: Request): Promise<string | null> {
+  const session = await getSession(request);
+  const token = session.get("pushToken");
+  return typeof token === "string" ? token : null;
+}
+
+export async function setPushToken(request: Request, token: string | null) {
+  const session = await getSession(request);
+  if (token) {
+    session.set("pushToken", token);
+  } else {
+    session.unset("pushToken");
+  }
   return sessionStorage.commitSession(session);
 }
 

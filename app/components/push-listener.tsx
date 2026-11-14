@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 import {
   NAVIGATE_MESSAGE,
+  forgetOtherPushUsers,
   listenForPush,
   onPushChanged,
 } from "~/lib/push.client";
@@ -26,6 +27,10 @@ export function PushListener({
   // re-subscribe when the config itself changes.
   const configKey = JSON.stringify(loadedConfig);
   const config = useMemo(() => loadedConfig, [configKey]);
+
+  // After logout or a user switch the server has removed the previous user's
+  // token, so this browser forgets it too.
+  useEffect(() => forgetOtherPushUsers(userId), [userId]);
 
   useEffect(() => {
     if (!("serviceWorker" in navigator)) return;

@@ -24,13 +24,14 @@ import { and, eq } from "drizzle-orm";
 import { formatPrice } from "~/lib/utils";
 import { listRefundRequestsForBuyer } from "~/lib/refunds.server";
 import { pushClientConfig } from "~/lib/push.server";
-import { notificationPreferences } from "~/lib/preferences.server";
+import { notificationPreferences } from "~/lib/knock.server";
 import {
+  CHANNEL_KEYS,
   canChange,
   preferenceMatrix,
   type PreferenceViewer,
 } from "~/lib/notification-preferences";
-import type { NotificationType } from "~/lib/notify.server";
+import { NOTIFICATION_TYPES } from "~/lib/notification-types";
 import {
   NotificationPreferences,
   PREFERENCE_INTENT,
@@ -38,8 +39,8 @@ import {
 
 const preferenceSchema = z.object({
   intent: z.literal(PREFERENCE_INTENT),
-  type: z.string().min(1),
-  channel: z.enum(["push", "feed", "email"]),
+  type: z.enum(NOTIFICATION_TYPES),
+  channel: z.enum(CHANNEL_KEYS),
   on: z.enum(["true", "false"]),
 });
 
@@ -60,7 +61,7 @@ function preferenceViewer(user: typeof users.$inferSelect): PreferenceViewer {
 
 /** The matrix, or null when Knock isn't set up or can't be reached. */
 async function loadPreferenceMatrix(user: typeof users.$inferSelect) {
-  const preferences = notificationPreferences();
+  const preferences = notificationPreferences;
   if (!preferences) return null;
   try {
     return preferenceMatrix(
@@ -115,7 +116,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       role: currentUser.role,
     },
     refundRequests,
-    push: pushClientConfig(),
+    push: pushClientConfig,
     notificationGroups: await loadPreferenceMatrix(currentUser),
   };
 }
@@ -157,38 +158,34 @@ export async function action({ request }: Route.ActionArgs) {
   return { success: true };
 }
 
+// A failure throws, and the ErrorBoundary below shows its message with a way
+// back to the Notifications card.
 async function changePreference(
   user: typeof users.$inferSelect,
   formData: FormData
 ) {
   const parsed = parseFormData(formData, preferenceSchema);
   if (!parsed.success) {
-    return data({ preferenceError: "Invalid preference." }, { status: 400 });
+    throw data("That isn't a Notification preference.", { status: 400 });
   }
-  const { channel, on } = parsed.data;
-  const type = parsed.data.type as NotificationType;
+  const { type, channel, on } = parsed.data;
   // Locked and unused cells have no checkbox; refuse them here too.
   if (!canChange(preferenceViewer(user), type, channel)) {
-    return data(
-      { preferenceError: "That Channel can't be changed." },
-      { status: 400 }
-    );
+    throw data("That Channel can't be changed.", { status: 400 });
   }
-  const preferences = notificationPreferences();
+  const preferences = notificationPreferences;
   if (!preferences) {
-    return data(
-      { preferenceError: "Notification preferences aren't available." },
-      { status: 503 }
-    );
+    throw data("Notification preferences aren't available right now.", {
+      status: 503,
+    });
   }
   try {
     await preferences.set(user.id, type, channel, on === "true");
   } catch (error) {
     console.error("Could not save a Notification preference", error);
-    return data(
-      { preferenceError: "Couldn't save that change. Try again." },
-      { status: 502 }
-    );
+    throw data("Couldn't save that Notification preference. Try again.", {
+      status: 502,
+    });
   }
   return { preferenceSaved: true };
 }
@@ -401,6 +398,11 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
         <h1 className="mb-2 text-2xl font-bold">{title}</h1>
         <p className="mb-6 text-muted-foreground">{message}</p>
         <div className="flex items-center justify-center gap-3">
+          {isRouteErrorResponse(error) && error.status !== 401 && (
+            <Link to="/settings#notifications" reloadDocument>
+              <Button variant="outline">Back to Settings</Button>
+            </Link>
+          )}
           <Link to="/">
             <Button>Go Home</Button>
           </Link>

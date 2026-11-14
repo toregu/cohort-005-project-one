@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useFetcher } from "react-router";
-import { toast } from "sonner";
 import { Lock } from "lucide-react";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { PushSwitch } from "~/components/push-switch";
@@ -201,16 +200,11 @@ function ChoiceCheckbox({
   label: string;
   on: boolean;
 }) {
-  const fetcher = useFetcher<{ preferenceError?: string }>();
+  // A failed save throws; the /settings ErrorBoundary shows why.
+  const fetcher = useFetcher();
   // Show the new value while it saves; the loader's value once it's back.
   const pending = fetcher.formData?.get("on");
   const checked = pending === undefined || pending === null ? on : pending === "true";
-
-  useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.preferenceError) {
-      toast.error(fetcher.data.preferenceError);
-    }
-  }, [fetcher.state, fetcher.data]);
 
   return (
     <input

@@ -10,12 +10,17 @@ import {
   lessons,
   modules,
   purchases,
+  RefundStatus,
   refunds,
   TeamMemberRole,
   teamMembers,
 } from "~/db/schema";
 import { formatPrice } from "~/lib/utils";
-import { notify, type NotificationTransport } from "~/lib/notify.server";
+import {
+  notify,
+  type CourseData,
+  type NotificationTransport,
+} from "~/lib/notify.server";
 
 // ─── What each action notifies about ───
 // One function per action that looks up the recipients and data for its
@@ -54,6 +59,54 @@ export async function notifyRefundRequestOpened(
     },
     { db, transport }
   );
+}
+
+/**
+ * A Platform Admin approved or declined a Refund Request: the buyer hears the
+ * outcome. An Open Refund Request has no outcome yet, so nothing is sent.
+ */
+export async function notifyRefundDecided(
+  refundRequestId: number,
+  { db = appDb, transport }: Deps = {}
+) {
+  const row = db
+    .select({ refund: refunds, purchase: purchases, course: courses })
+    .from(refunds)
+    .innerJoin(purchases, eq(purchases.id, refunds.purchaseId))
+    .innerJoin(courses, eq(courses.id, purchases.courseId))
+    .where(eq(refunds.id, refundRequestId))
+    .get();
+  if (!row) return;
+
+  const { refund, purchase, course } = row;
+  const to = purchase.userId;
+  if (refund.status === RefundStatus.Approved) {
+    await notify(
+      {
+        type: "refund-approved",
+        to,
+        data: {
+          ...courseData(course),
+          amount: formatPrice(purchase.amountPaid),
+          note: refund.decisionNote,
+        },
+      },
+      { db, transport }
+    );
+  } else if (refund.status === RefundStatus.Declined) {
+    await notify(
+      {
+        type: "refund-declined",
+        to,
+        data: { ...courseData(course), reason: refund.decisionNote ?? "" },
+      },
+      { db, transport }
+    );
+  }
+}
+
+function courseData(course: typeof courses.$inferSelect): CourseData {
+  return { course_title: course.title, course_slug: course.slug };
 }
 
 const EXCERPT_LENGTH = 100;
@@ -217,8 +270,7 @@ export async function notifyPurchaseReceipt(
       type: "purchase-receipt",
       to: row.purchase.userId,
       data: {
-        course_title: row.course.title,
-        course_slug: row.course.slug,
+        ...courseData(row.course),
         amount: formatPrice(row.purchase.amountPaid),
         purchased_on: new Date(row.purchase.createdAt).toLocaleDateString(
           "en-GB",

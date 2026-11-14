@@ -895,22 +895,32 @@ export async function action({ params, request }: Route.ActionArgs) {
   ) {
     const access = await requireContentAccess(request, course.id);
 
-    try {
-      if (intent === "create-comment") {
-        const parsed = parseFormData(formData, createCommentSchema);
-        if (!parsed.success) {
-          return { ok: false, error: "Enter a comment before posting." };
-        }
-        const comment = createComment(
+    if (intent === "create-comment") {
+      const parsed = parseFormData(formData, createCommentSchema);
+      if (!parsed.success) {
+        return { ok: false, error: "Enter a comment before posting." };
+      }
+      let comment;
+      try {
+        comment = createComment(
           currentUserId,
           lessonId,
           parsed.data.parentId ?? null,
           parsed.data.body
         );
-        await notifyCommentCreated(comment.id);
-        return { ok: true };
+      } catch (error) {
+        // Service validation failures are user-correctable.
+        if (error instanceof Error) {
+          return { ok: false, error: error.message };
+        }
+        throw error;
       }
+      // After the try: the Comment is saved, so it never reports an error.
+      await notifyCommentCreated(comment.id);
+      return { ok: true };
+    }
 
+    try {
       if (intent === "edit-comment") {
         const parsed = parseFormData(formData, editCommentSchema);
         if (!parsed.success) {

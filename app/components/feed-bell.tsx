@@ -10,7 +10,7 @@ import {
 } from "@knocklabs/react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
-import type { FeedConfig } from "~/lib/feed.server";
+import type { FeedConfig } from "~/lib/knock.server";
 
 type FeedItem = Parameters<
   NonNullable<NotificationCellProps["onItemClick"]>

@@ -14,3 +14,6 @@ Cadence sends Notifications on three Channels (web push, the in-app Feed, and em
 - **The Feed renders only in the browser.** The unread badge appears just after the page loads, not in the server HTML.
 - **Knock bills each Channel delivery,** so a Notification sent to the Feed and Push counts twice. Past 10k a month, the next tier costs $250/mo.
 - **Firebase is needed only for push.** A free FCM project and the Firebase SDK in the service worker. Nothing goes into Firestore.
+- **Locked Channels need a second workflow.** Knock overrides recipient preferences per workflow, not per step, so a type with both locked and optional Channels also triggers a `<type>-mandatory` workflow that holds its locked Channels with the override on.
+- **Knock prunes dead push tokens, not our code.** Knock's token deregistration setting drops an FCM token that FCM reports as gone. We verified this in Development.
+- **Knock is reached only through one adapter module.** `app/lib/knock.server.ts` is the only code that imports Knock's SDK. Delivery, push tokens, preferences and the Feed's user token all go through it.
